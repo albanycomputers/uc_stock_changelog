@@ -2,7 +2,7 @@
 
 Keeps a history of every change to product stock in an Ubercart store, so
 that when a stock level is wrong you can see when it changed, who changed it,
-and why.
+and whether it was edited by hand or by an order.
 
 It records:
 
