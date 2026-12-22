@@ -10,7 +10,7 @@ It records:
   and stock tracking being turned on or off, each with the old and new value
   and the user who saved the form.
 - **Changes from orders:** each stock adjustment made by Ubercart's order
-  Rules, with a link to the order.
+  Rules, with a link to the order (for users with permission to view orders).
 - **Changes from other modules** that use `uc_stock_adjust()`.
 - **Changes it could not see**, for example a module setting the level
   directly. These show up as a "changed without being logged" entry the next
