@@ -1,0 +1,350 @@
+<?php
+/**
+ * @file
+ * Records a history of product stock changes.
+ *
+ * Changes made on a product's Stock tab are found by comparing the stock rows
+ * before and after the form saves them, so no change to Ubercart is needed.
+ * Changes made through uc_stock_adjust() (orders, other modules) arrive
+ * through hook_uc_stock_adjusted(). Changes made in any other way
+ * (uc_stock_set(), direct database writes) are not seen when they happen, but
+ * show up as a discrepancy entry the next time the SKU is adjusted.
+ */
+
+/**
+ * Implements hook_config_info().
+ */
+function uc_stock_changelog_config_info() {
+  $prefixes['uc_stock_changelog.settings'] = array(
+    'label' => t('Ubercart stock changelog settings'),
+    'group' => t('Configuration'),
+  );
+  return $prefixes;
+}
+
+/**
+ * Implements hook_views_api().
+ */
+function uc_stock_changelog_views_api() {
+  return array(
+    'api' => 3,
+    'path' => backdrop_get_path('module', 'uc_stock_changelog') . '/views',
+  );
+}
+
+/**
+ * Writes one changelog entry.
+ *
+ * @param string $sku
+ *   The SKU that changed.
+ * @param string $field
+ *   Which stock setting changed: 'stock', 'active' or 'threshold'.
+ * @param int $value
+ *   The value it changed to.
+ * @param string $description
+ *   Plain-text description of the change. It is escaped when displayed.
+ * @param int $order_id
+ *   The order that caused the change, or 0.
+ */
+function uc_stock_changelog_log($sku, $field, $value, $description, $order_id = 0) {
+  global $user;
+
+  $nid = db_query('SELECT nid FROM {uc_product_stock} WHERE sku = :sku', array(':sku' => $sku))->fetchField();
+  $event = array(
+    'created' => REQUEST_TIME,
+    'uid' => $user->uid,
+    'sku' => $sku,
+    'nid' => (int) $nid,
+    'order_id' => (int) $order_id,
+    'field' => $field,
+    'value' => (int) $value,
+    'description' => $description,
+  );
+  backdrop_write_record('uc_stock_changelog_events', $event);
+}
+
+/**
+ * Returns the last stock level logged for a SKU.
+ *
+ * @param string $sku
+ *   The SKU to look up.
+ *
+ * @return int|false
+ *   The last logged stock level, or FALSE if nothing has been logged.
+ */
+function uc_stock_changelog_last_logged_stock($sku) {
+  $value = db_query_range("SELECT value FROM {uc_stock_changelog_events} WHERE sku = :sku AND field = 'stock' ORDER BY event_id DESC", 0, 1, array(':sku' => $sku))->fetchField();
+  return $value === FALSE ? FALSE : (int) $value;
+}
+
+/**
+ * Gets or sets the order whose stock is being adjusted.
+ *
+ * Ubercart's hook_uc_stock_adjusted() is not passed the order, so the Rules
+ * actions that adjust stock for an order are wrapped to record it here.
+ *
+ * @param object|false|null $order
+ *   The order to remember, FALSE to forget it, or NULL to read it.
+ *
+ * @return object|null
+ *   The order being processed, if any.
+ */
+function uc_stock_changelog_current_order($order = NULL) {
+  $current = &backdrop_static(__FUNCTION__);
+  if ($order === FALSE) {
+    $current = NULL;
+  }
+  elseif ($order !== NULL) {
+    $current = $order;
+  }
+  return $current;
+}
+
+/**
+ * Implements hook_uc_stock_adjusted().
+ *
+ * Logs stock changes made through uc_stock_adjust(): orders, and any module
+ * that calls it.
+ */
+function uc_stock_changelog_uc_stock_adjusted($sku, $stock, $qty) {
+  if ($stock === NULL || $qty == 0) {
+    return;
+  }
+  $stock = (int) $stock;
+  $order = uc_stock_changelog_current_order();
+  $order_id = $order ? $order->order_id : 0;
+
+  // The level before this change should match the last one logged. If not,
+  // it was changed somewhere this module could not see.
+  $logged = uc_stock_changelog_last_logged_stock($sku);
+  if ($logged !== FALSE && $logged != $stock) {
+    uc_stock_changelog_log($sku, 'stock', $stock, t('Stock was !now, but the last logged level was !logged: it was changed without being logged.', array(
+      '!now' => $stock,
+      '!logged' => $logged,
+    )));
+  }
+
+  $variables = array(
+    '!qty' => $qty > 0 ? '+' . $qty : $qty,
+    '!before' => $stock,
+    '!after' => $stock + $qty,
+  );
+  if ($order_id) {
+    $variables['!order'] = $order_id;
+    $description = t('Stock adjusted by !qty, from !before to !after, for order !order.', $variables);
+  }
+  else {
+    $description = t('Stock adjusted by !qty, from !before to !after.', $variables);
+  }
+  uc_stock_changelog_log($sku, 'stock', $stock + $qty, $description, $order_id);
+}
+
+/**
+ * Implements hook_rules_action_info_alter().
+ *
+ * Wraps uc_stock's order actions so the order can be logged with each change.
+ */
+function uc_stock_changelog_rules_action_info_alter(&$actions) {
+  foreach (uc_stock_changelog_wrapped_actions() as $name => $wrapper) {
+    if (isset($actions[$name])) {
+      $actions[$name]['base'] = $wrapper;
+    }
+  }
+}
+
+/**
+ * Lists the uc_stock Rules actions this module wraps.
+ *
+ * @return array
+ *   Wrapper function names, keyed by the uc_stock action name (which is also
+ *   the name of uc_stock's callback).
+ */
+function uc_stock_changelog_wrapped_actions() {
+  return array(
+    'uc_stock_action_adjust_product_stock' => 'uc_stock_changelog_action_adjust_product_stock',
+    'uc_stock_action_decrement_stock' => 'uc_stock_changelog_action_decrement_stock',
+    'uc_stock_action_increment_stock' => 'uc_stock_changelog_action_increment_stock',
+  );
+}
+
+/**
+ * Rules action: uc_stock's "Adjust stock of a product", with the order logged.
+ */
+function uc_stock_changelog_action_adjust_product_stock($order, $product) {
+  module_load_include('inc', 'uc_stock', 'uc_stock.rules');
+  uc_stock_changelog_current_order($order);
+  try {
+    uc_stock_action_adjust_product_stock($order, $product);
+  }
+  finally {
+    uc_stock_changelog_current_order(FALSE);
+  }
+}
+
+/**
+ * Rules action: uc_stock's "Decrement stock", with the order logged.
+ */
+function uc_stock_changelog_action_decrement_stock($order) {
+  module_load_include('inc', 'uc_stock', 'uc_stock.rules');
+  uc_stock_changelog_current_order($order);
+  try {
+    uc_stock_action_decrement_stock($order);
+  }
+  finally {
+    uc_stock_changelog_current_order(FALSE);
+  }
+}
+
+/**
+ * Rules action: uc_stock's "Increment stock", with the order logged.
+ */
+function uc_stock_changelog_action_increment_stock($order, $settings = array()) {
+  module_load_include('inc', 'uc_stock', 'uc_stock.rules');
+  uc_stock_changelog_current_order($order);
+  try {
+    uc_stock_action_increment_stock($order, $settings);
+  }
+  finally {
+    uc_stock_changelog_current_order(FALSE);
+  }
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter() for uc_stock_edit_form().
+ *
+ * Records the stock rows before and after the Stock tab saves them, and shows
+ * the product's stock history under the form.
+ */
+function uc_stock_changelog_form_uc_stock_edit_form_alter(&$form, &$form_state) {
+  if (empty($form['#submit'])) {
+    $form['#submit'] = array('uc_stock_edit_form_submit');
+  }
+  array_unshift($form['#submit'], 'uc_stock_changelog_stock_form_before');
+  $form['#submit'][] = 'uc_stock_changelog_stock_form_after';
+
+  if (!empty($form['nid']['#value'])) {
+    $history = views_embed_view('uc_stock_changelog', 'product', $form['nid']['#value']);
+    if ($history) {
+      $form['uc_stock_changelog'] = array(
+        '#type' => 'fieldset',
+        '#title' => t('Stock history'),
+        '#weight' => 100,
+        'history' => array('#markup' => $history),
+      );
+    }
+  }
+}
+
+/**
+ * Reads the stored stock rows for the SKUs on the Stock tab.
+ *
+ * @param array $form_state
+ *   The Stock tab's form state.
+ *
+ * @return array
+ *   Rows from {uc_product_stock} as arrays, keyed by SKU.
+ */
+function uc_stock_changelog_stock_form_rows(array $form_state) {
+  $skus = array();
+  foreach (element_children($form_state['values']['stock']) as $id) {
+    $skus[] = $form_state['values']['stock'][$id]['sku'];
+  }
+  if (!$skus) {
+    return array();
+  }
+  return db_query('SELECT sku, active, stock, threshold FROM {uc_product_stock} WHERE sku IN (:skus)', array(':skus' => $skus))->fetchAllAssoc('sku', PDO::FETCH_ASSOC);
+}
+
+/**
+ * Form submission handler, before uc_stock's: remembers the stored values.
+ */
+function uc_stock_changelog_stock_form_before($form, &$form_state) {
+  $form_state['uc_stock_changelog_before'] = uc_stock_changelog_stock_form_rows($form_state);
+}
+
+/**
+ * Form submission handler, after uc_stock's: logs what changed.
+ */
+function uc_stock_changelog_stock_form_after($form, &$form_state) {
+  $before_rows = isset($form_state['uc_stock_changelog_before']) ? $form_state['uc_stock_changelog_before'] : array();
+  $after_rows = uc_stock_changelog_stock_form_rows($form_state);
+  // A SKU with no stock row yet was shown on the form as all zeros.
+  $new_row = array('active' => 0, 'stock' => 0, 'threshold' => 0);
+
+  foreach ($after_rows as $sku => $after) {
+    $before = isset($before_rows[$sku]) ? $before_rows[$sku] : $new_row;
+
+    if ((int) $before['active'] != (int) $after['active']) {
+      $description = $after['active'] ? t('Stock tracking turned on on the Stock tab.') : t('Stock tracking turned off on the Stock tab.');
+      uc_stock_changelog_log($sku, 'active', $after['active'], $description);
+    }
+    if ((int) $before['stock'] != (int) $after['stock']) {
+      uc_stock_changelog_log($sku, 'stock', $after['stock'], t('Stock changed from !before to !after on the Stock tab.', array(
+        '!before' => (int) $before['stock'],
+        '!after' => (int) $after['stock'],
+      )));
+    }
+    if ((int) $before['threshold'] != (int) $after['threshold']) {
+      uc_stock_changelog_log($sku, 'threshold', $after['threshold'], t('Threshold changed from !before to !after on the Stock tab.', array(
+        '!before' => (int) $before['threshold'],
+        '!after' => (int) $after['threshold'],
+      )));
+    }
+  }
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter() for uc_stock_settings_form().
+ *
+ * Adds the changelog's purge setting to the stock settings page. It needs
+ * 'administer store': the page itself is open to 'administer product stock',
+ * and the people whose changes are logged should not decide how long the log
+ * is kept.
+ */
+function uc_stock_changelog_form_uc_stock_settings_form_alter(&$form, &$form_state) {
+  if (!user_access('administer store')) {
+    return;
+  }
+
+  $year = 365 * 86400;
+  $purge_after = (int) config_get('uc_stock_changelog.settings', 'purge_after');
+  $options = array(
+    0 => t('Forever'),
+    $year => t('1 year'),
+    2 * $year => t('2 years'),
+    5 * $year => t('5 years'),
+  );
+  // Keep a period set outside this form, such as one from Drupal 7.
+  if (!isset($options[$purge_after])) {
+    $options[$purge_after] = format_interval($purge_after);
+  }
+  $form['uc_stock_changelog_purge_after'] = array(
+    '#type' => 'select',
+    '#title' => t('Keep stock changelog entries'),
+    '#options' => $options,
+    '#default_value' => $purge_after,
+    '#description' => t('Older entries are deleted on cron.'),
+  );
+  $form['#submit'][] = 'uc_stock_changelog_settings_form_submit';
+}
+
+/**
+ * Form submission handler: saves the changelog's purge setting.
+ */
+function uc_stock_changelog_settings_form_submit($form, &$form_state) {
+  config_set('uc_stock_changelog.settings', 'purge_after', (int) $form_state['values']['uc_stock_changelog_purge_after']);
+}
+
+/**
+ * Implements hook_cron().
+ *
+ * Deletes entries older than the configured period, if one is set.
+ */
+function uc_stock_changelog_cron() {
+  $purge_after = (int) config_get('uc_stock_changelog.settings', 'purge_after');
+  if ($purge_after > 0) {
+    db_delete('uc_stock_changelog_events')
+      ->condition('created', REQUEST_TIME - $purge_after, '<')
+      ->execute();
+  }
+}

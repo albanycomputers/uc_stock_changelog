@@ -1,0 +1,253 @@
+{
+    "_config_name": "views.view.uc_stock_changelog",
+    "name": "uc_stock_changelog",
+    "module": "uc_stock_changelog",
+    "description": "History of product stock changes.",
+    "tag": "Ubercart",
+    "disabled": false,
+    "base_table": "uc_stock_changelog_events",
+    "human_name": "Stock changelog",
+    "core": 1,
+    "display": {
+        "default": {
+            "display_title": "Master",
+            "display_plugin": "default",
+            "display_options": {
+                "query": {
+                    "type": "views_query",
+                    "options": []
+                },
+                "title": "Stock changelog",
+                "access": {
+                    "type": "perm",
+                    "perm": "view reports"
+                },
+                "cache": {
+                    "type": "none"
+                },
+                "exposed_form": {
+                    "type": "basic"
+                },
+                "pager": {
+                    "type": "full",
+                    "options": {
+                        "items_per_page": "50",
+                        "offset": "0",
+                        "id": "0"
+                    }
+                },
+                "style_plugin": "table",
+                "style_options": {
+                    "columns": {
+                        "created": "created",
+                        "name": "name",
+                        "sku": "sku",
+                        "description": "description",
+                        "order_id": "order_id"
+                    },
+                    "default": "-1",
+                    "info": {
+                        "created": {
+                            "sortable": 0,
+                            "default_sort_order": "desc",
+                            "align": "",
+                            "separator": "",
+                            "empty_column": 0
+                        },
+                        "name": {
+                            "sortable": 0,
+                            "default_sort_order": "asc",
+                            "align": "",
+                            "separator": "",
+                            "empty_column": 0
+                        },
+                        "sku": {
+                            "sortable": 0,
+                            "default_sort_order": "asc",
+                            "align": "",
+                            "separator": "",
+                            "empty_column": 0
+                        },
+                        "description": {
+                            "align": "",
+                            "separator": "",
+                            "empty_column": 0
+                        },
+                        "order_id": {
+                            "sortable": 0,
+                            "default_sort_order": "asc",
+                            "align": "",
+                            "separator": "",
+                            "empty_column": 1
+                        }
+                    },
+                    "override": 1,
+                    "sticky": 0,
+                    "empty_table": 0
+                },
+                "empty": {
+                    "area": {
+                        "id": "area",
+                        "table": "views",
+                        "field": "area",
+                        "empty": true,
+                        "content": "No stock changes have been logged yet. Logging starts with the next change to a product's stock, active status or threshold.",
+                        "format": "plain_text"
+                    }
+                },
+                "relationships": {
+                    "uid": {
+                        "id": "uid",
+                        "table": "uc_stock_changelog_events",
+                        "field": "uid",
+                        "label": "user",
+                        "required": 0
+                    }
+                },
+                "fields": {
+                    "created": {
+                        "id": "created",
+                        "table": "uc_stock_changelog_events",
+                        "field": "created",
+                        "label": "Date",
+                        "date_format": "short"
+                    },
+                    "name": {
+                        "id": "name",
+                        "table": "users",
+                        "field": "name",
+                        "relationship": "uid",
+                        "label": "User",
+                        "link_to_user": 1,
+                        "overwrite_anonymous": 0
+                    },
+                    "sku": {
+                        "id": "sku",
+                        "table": "uc_stock_changelog_events",
+                        "field": "sku",
+                        "label": "SKU"
+                    },
+                    "description": {
+                        "id": "description",
+                        "table": "uc_stock_changelog_events",
+                        "field": "description",
+                        "label": "Change"
+                    },
+                    "order_id": {
+                        "id": "order_id",
+                        "table": "uc_stock_changelog_events",
+                        "field": "order_id",
+                        "label": "Order",
+                        "alter": {
+                            "make_link": 1,
+                            "path": "admin/store/orders/[order_id]"
+                        },
+                        "empty": "",
+                        "hide_empty": 1,
+                        "empty_zero": 1,
+                        "separator": ""
+                    }
+                },
+                "sorts": {
+                    "event_id": {
+                        "id": "event_id",
+                        "table": "uc_stock_changelog_events",
+                        "field": "event_id",
+                        "order": "DESC"
+                    }
+                },
+                "filters": {
+                    "sku": {
+                        "id": "sku",
+                        "table": "uc_stock_changelog_events",
+                        "field": "sku",
+                        "operator": "contains",
+                        "exposed": true,
+                        "expose": {
+                            "operator_id": "sku_op",
+                            "label": "SKU contains",
+                            "operator": "sku_op",
+                            "identifier": "sku",
+                            "remember": false
+                        }
+                    }
+                }
+            }
+        },
+        "page": {
+            "display_title": "Page",
+            "display_plugin": "page",
+            "display_options": {
+                "query": {
+                    "type": "views_query",
+                    "options": []
+                },
+                "path": "admin/store/reports/stock-changelog",
+                "menu": {
+                    "type": "normal",
+                    "title": "Stock changelog",
+                    "description": "History of product stock changes: who, when and for which order.",
+                    "weight": "10",
+                    "name": "management",
+                    "context": 0,
+                    "context_only_inline": 0
+                }
+            }
+        },
+        "product": {
+            "display_title": "Product (Stock tab)",
+            "display_plugin": "block",
+            "display_options": {
+                "query": {
+                    "type": "views_query",
+                    "options": []
+                },
+                "display_description": "Embedded on a product's Stock tab.",
+                "defaults": {
+                    "access": false,
+                    "pager": false,
+                    "filters": false,
+                    "filter_groups": false,
+                    "arguments": false,
+                    "empty": false
+                },
+                "access": {
+                    "type": "perm",
+                    "perm": "administer product stock"
+                },
+                "pager": {
+                    "type": "mini",
+                    "options": {
+                        "items_per_page": "20",
+                        "offset": "0",
+                        "id": "1"
+                    }
+                },
+                "empty": {
+                    "area": {
+                        "id": "area",
+                        "table": "views",
+                        "field": "area",
+                        "empty": true,
+                        "content": "No stock changes have been logged for this product yet.",
+                        "format": "plain_text"
+                    }
+                },
+                "filters": [],
+                "arguments": {
+                    "nid": {
+                        "id": "nid",
+                        "table": "uc_stock_changelog_events",
+                        "field": "nid",
+                        "default_action": "not found",
+                        "specify_validation": 1,
+                        "validate": {
+                            "type": "numeric"
+                        }
+                    }
+                },
+                "block_description": "Stock changelog: product"
+            }
+        }
+    }
+}

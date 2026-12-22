@@ -1,0 +1,8 @@
+name = Ubercart Stock Changelog
+description = Records every change to product stock levels: who, when, from what to what, and for which order.
+backdrop = 1.x
+type = module
+package = Ubercart - extra
+dependencies[] = uc_stock
+dependencies[] = views
+configure = admin/store/settings/stock

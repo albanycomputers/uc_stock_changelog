@@ -1,0 +1,166 @@
+<?php
+/**
+ * @file
+ * Install, update and uninstall functions for the uc_stock_changelog module.
+ */
+
+/**
+ * Implements hook_schema().
+ */
+function uc_stock_changelog_schema() {
+  $schema = array();
+
+  $schema['uc_stock_changelog_events'] = array(
+    'description' => 'Historical data about changes to product stock.',
+    'fields' => array(
+      'event_id' => array(
+        'description' => 'Primary key: event ID.',
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+      ),
+      'created' => array(
+        'description' => 'The Unix timestamp indicating when the event occurred.',
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ),
+      'uid' => array(
+        'description' => 'The {users}.uid of the user that triggered the event.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ),
+      'sku' => array(
+        'description' => 'SKU (Stock Keeping Unit) of a product.',
+        'type' => 'varchar',
+        'length' => '255',
+        'not null' => TRUE,
+        'default' => '',
+      ),
+      'nid' => array(
+        'description' => 'The {node}.nid of the product the SKU belongs to, if known.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ),
+      'order_id' => array(
+        'description' => 'The {uc_orders}.order_id that caused the change, or 0.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ),
+      'field' => array(
+        'description' => 'The name of the field (active, stock, threshold) that changed.',
+        'type' => 'varchar',
+        'length' => '255',
+        'not null' => TRUE,
+        'default' => '',
+      ),
+      'value' => array(
+        'description' => 'Value the field was changed to.',
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+      ),
+      'description' => array(
+        'description' => 'Plain-text description of the event.',
+        'type' => 'text',
+      ),
+    ),
+    'primary key' => array('event_id'),
+    'indexes' => array(
+      'field' => array('field'),
+      'sku' => array('sku'),
+      'nid' => array('nid'),
+      'created' => array('created'),
+    ),
+    'foreign keys' => array(
+      'users' => array(
+        'table' => 'users',
+        'columns' => array('uid' => 'uid'),
+      ),
+      'node' => array(
+        'table' => 'node',
+        'columns' => array('nid' => 'nid'),
+      ),
+      'uc_orders' => array(
+        'table' => 'uc_orders',
+        'columns' => array('order_id' => 'order_id'),
+      ),
+    ),
+  );
+
+  return $schema;
+}
+
+/**
+ * Implements hook_update_last_removed().
+ */
+function uc_stock_changelog_update_last_removed() {
+  // The Drupal 7 module had no update hooks.
+  return 0;
+}
+
+/**
+ * Move the purge setting from a Drupal 7 variable to config.
+ */
+function uc_stock_changelog_update_1000() {
+  $config = config('uc_stock_changelog.settings');
+  // The Drupal 7 module's purge compared the timestamp against the setting
+  // itself (1971 by default), so it never deleted anything. Carry over only a
+  // value an administrator set on purpose; otherwise keep everything.
+  $purge_after = update_variable_get('uc_stock_changelog_purge_threshold', 0);
+  $config->set('purge_after', (int) $purge_after);
+  $config->save();
+  update_variable_del('uc_stock_changelog_purge_threshold');
+}
+
+/**
+ * Add product and order columns, and convert Drupal 7 log descriptions.
+ */
+function uc_stock_changelog_update_1001() {
+  $table = 'uc_stock_changelog_events';
+  $schema = uc_stock_changelog_schema();
+
+  foreach (array('nid', 'order_id') as $column) {
+    if (!db_field_exists($table, $column)) {
+      db_add_field($table, $column, $schema[$table]['fields'][$column]);
+    }
+  }
+  // Drupal 7 stored the value as a medium integer.
+  db_change_field($table, 'value', 'value', $schema[$table]['fields']['value']);
+  foreach (array('sku', 'nid', 'created') as $index) {
+    if (!db_index_exists($table, $index)) {
+      db_add_index($table, $index, $schema[$table]['indexes'][$index]);
+    }
+  }
+
+  // Product of each SKU, from the stock table.
+  db_query('UPDATE {uc_stock_changelog_events} e INNER JOIN {uc_product_stock} s ON s.sku = e.sku SET e.nid = s.nid WHERE e.nid = 0');
+
+  // Drupal 7 linked orders in the description's HTML; keep the order ID in its
+  // own column and store the description as plain text.
+  $result = db_query("SELECT event_id, description FROM {uc_stock_changelog_events} WHERE description LIKE '%<%'");
+  foreach ($result as $row) {
+    $order_id = 0;
+    if (preg_match('@admin/store/orders/(\d+)@', $row->description, $matches)) {
+      $order_id = (int) $matches[1];
+    }
+    db_update($table)
+      ->fields(array(
+        'description' => decode_entities(strip_tags($row->description)),
+        'order_id' => $order_id,
+      ))
+      ->condition('event_id', $row->event_id)
+      ->execute();
+  }
+
+  // Drupal 7 defined its view in code; install the Backdrop one.
+  if (config_get('views.view.uc_stock_changelog', 'name') === NULL) {
+    config_install_default_config('uc_stock_changelog', 'views.view.uc_stock_changelog');
+  }
+}
